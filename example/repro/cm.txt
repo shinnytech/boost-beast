@@ -1,0 +1,73 @@
+cmake_minimum_required(VERSION 3.16)
+project(beast_pmd_repro LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# ---- 1) 选择 Boost 安装前缀（你之前装在 $HOME/opt/boost-dev）----
+# 可通过 -DBOOST_PREFIX=... 覆盖；否则依次尝试环境和默认路径
+set(BOOST_PREFIX "" CACHE PATH "Prefix where Boost (modified) is installed")
+if(NOT BOOST_PREFIX AND DEFINED ENV{BOOST_PREFIX})
+  set(BOOST_PREFIX "$ENV{BOOST_PREFIX}")
+endif()
+if(NOT BOOST_PREFIX AND DEFINED ENV{BOOST_ROOT})
+  set(BOOST_PREFIX "$ENV{BOOST_ROOT}")
+endif()
+if(NOT BOOST_PREFIX)
+  set(BOOST_PREFIX "$ENV{HOME}/opt/boost-dev")
+endif()
+message(STATUS "BOOST_PREFIX = ${BOOST_PREFIX}")
+
+# 自检：头文件是否存在
+if(NOT EXISTS "${BOOST_PREFIX}/include/boost/beast/core.hpp")
+  message(FATAL_ERROR
+    "Boost headers not found at ${BOOST_PREFIX}/include. "
+    "Set -DBOOST_PREFIX to your Boost install prefix.")
+endif()
+
+# ---- 2) 定义承载 include/link 的 INTERFACE 目标 ----
+find_package(Threads REQUIRED)
+find_package(OpenSSL QUIET)
+
+add_library(lib-asio INTERFACE)
+target_include_directories(lib-asio INTERFACE "${BOOST_PREFIX}/include")
+target_link_directories(lib-asio INTERFACE "${BOOST_PREFIX}/lib")
+target_link_libraries(lib-asio INTERFACE Threads::Threads)
+
+# Boost.System（Asio/Beast 常用依赖）
+find_library(BOOST_SYSTEM_LIB NAMES boost_system PATHS "${BOOST_PREFIX}/lib" NO_DEFAULT_PATH)
+if(NOT BOOST_SYSTEM_LIB)
+  message(FATAL_ERROR
+    "libboost_system not found in ${BOOST_PREFIX}/lib. "
+    "Please build/install Boost.System into that prefix.")
+endif()
+target_link_libraries(lib-asio INTERFACE "${BOOST_SYSTEM_LIB}")
+
+# 可选：如果你示例会用到 HTTPS，再把 OpenSSL 带上
+if(OpenSSL_FOUND)
+  target_link_libraries(lib-asio INTERFACE OpenSSL::SSL OpenSSL::Crypto)
+endif()
+
+# Beast 是 header-only，这里让它继承 asio 的设置
+add_library(lib-beast INTERFACE)
+target_link_libraries(lib-beast INTERFACE lib-asio)
+
+# 让生成的可执行文件无需设置 LD_LIBRARY_PATH 也能运行
+add_link_options("-Wl,-rpath,${BOOST_PREFIX}/lib")
+
+# ---- 3) 你原来的 target 保持不变 ----
+# Minimal repro tools for permessage-deflate receive path
+add_executable (beast_pmd_server
+    server_smallbuf.cpp)
+target_link_libraries(beast_pmd_server PRIVATE lib-beast lib-asio)
+
+add_executable (beast_pmd_client_raw
+    client_raw_replay.cpp)
+target_link_libraries(beast_pmd_client_raw PRIVATE lib-asio)
+
+add_executable (beast_pmd_server_writer
+    server_pmd_writer.cpp)
+target_link_libraries(beast_pmd_server_writer PRIVATE lib-beast lib-asio)
+
+add_executable (beast_pmd_client_smallbuf
+    client_smallbuf.cpp)
+target_link_libraries(beast_pmd_client_smallbuf PRIVATE lib-beast lib-asio)

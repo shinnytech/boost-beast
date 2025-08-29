@@ -12,3 +12,6 @@ add_subdirectory (http)
 add_subdirectory (websocket)
 
 add_subdirectory (echo-op)
+
+# Repro tools for permessage-deflate receive path
+add_subdirectory (repro)

@@ -49,6 +49,11 @@ struct impl_base<true>
 
         zlib::deflate_stream zo;
         zlib::inflate_stream zi;
+
+        // Number of bytes of the RFC7692 end-of-message tail
+        // (0x00, 0x00, 0xff, 0xff) already consumed by inflate
+        // for the current message. Range: 0..4
+        unsigned rd_tail_in = 0;
     };
 
     std::unique_ptr<pmd_type>   pmd_;           // pmd settings or nullptr
@@ -70,6 +75,8 @@ struct impl_base<true>
         if(pmd_)
         {
             pmd_->rd_set = rsv1;
+            // Reset tail tracker at the start of a new data message
+            pmd_->rd_tail_in = 0;
             return true;
         }
         return ! rsv1; // pmd not negotiated
@@ -170,6 +177,11 @@ struct impl_base<true>
         error_code& ec)
     {
         pmd_->zi.write(zs, flush, ec);
+        // zlib::error::need_buffers is non-fatal and indicates that
+        // more input and/or output space is needed. Do not propagate it
+        // to callers, since it is part of normal streaming operation.
+        if(ec == zlib::error::need_buffers)
+            ec = {};
     }
 
     void
@@ -182,6 +194,9 @@ struct impl_base<true>
         {
             pmd_->zi.clear();
         }
+        // At a message boundary, clear the tail tracker regardless
+        if(pmd_)
+            pmd_->rd_tail_in = 0;
     }
 
     template<class Body, class Allocator>
@@ -305,6 +320,22 @@ struct impl_base<true>
     bool should_compress(std::size_t n_bytes) const
     {
         return n_bytes >= pmd_opts_.msg_size_threshold;
+    }
+
+    // Return number of RFC7692 tail bytes already consumed (0..4)
+    unsigned rd_tail_in() const noexcept
+    {
+        return pmd_ ? pmd_->rd_tail_in : 0;
+    }
+
+    // Advance tail consumption counter by n (saturating at 4)
+    void rd_tail_in_add(unsigned n) noexcept
+    {
+        if(!pmd_) return;
+        unsigned v = pmd_->rd_tail_in;
+        v += n;
+        if(v > 4) v = 4;
+        pmd_->rd_tail_in = v;
     }
 
     std::size_t
@@ -460,6 +491,10 @@ struct impl_base<false>
     {
         return false;
     }
+
+    // PMD tail tracking stubs (no-op when deflate unsupported)
+    unsigned rd_tail_in() const noexcept { return 0; }
+    void rd_tail_in_add(unsigned) noexcept {}
 
     std::size_t
     read_size_hint_pmd(

@@ -578,11 +578,21 @@ public:
                     }
                     else if(impl.rd_fh.fin)
                     {
-                        // append the empty block codes
+                        // Append the RFC7692 tail (0x00,0x00,0xff,0xff),
+                        // honoring any partial consumption from previous calls.
                         static std::uint8_t constexpr
                             empty_block[4] = { 0x00, 0x00, 0xff, 0xff };
-                        zs.next_in = empty_block;
-                        zs.avail_in = sizeof(empty_block);
+                        auto consumed = impl.rd_tail_in();
+                        if(consumed < 4)
+                        {
+                            zs.next_in = empty_block + consumed;
+                            zs.avail_in = sizeof(empty_block) - consumed;
+                        }
+                        else
+                        {
+                            zs.next_in = nullptr;
+                            zs.avail_in = 0;
+                        }
                         fin = true;
                     }
                     else
@@ -592,6 +602,8 @@ public:
                     impl.inflate(zs, zlib::Flush::sync, ec);
                     if(impl.check_stop_now(ec))
                         goto upcall;
+                    if(fin)
+                        impl.rd_tail_in_add(static_cast<unsigned>(zs.total_in));
                     if(fin && zs.total_out == 0) {
                         impl.do_context_takeover_read(impl.role);
                         impl.rd_done = true;
@@ -1344,11 +1356,21 @@ loop:
             }
             else if(impl.rd_fh.fin)
             {
-                // append the empty block codes
+                // Append the RFC7692 tail (0x00,0x00,0xff,0xff),
+                // honoring any partial consumption from previous calls.
                 static std::uint8_t constexpr
                     empty_block[4] = { 0x00, 0x00, 0xff, 0xff };
-                zs.next_in = empty_block;
-                zs.avail_in = sizeof(empty_block);
+                auto consumed = impl.rd_tail_in();
+                if(consumed < 4)
+                {
+                    zs.next_in = empty_block + consumed;
+                    zs.avail_in = sizeof(empty_block) - consumed;
+                }
+                else
+                {
+                    zs.next_in = nullptr;
+                    zs.avail_in = 0;
+                }
                 fin = true;
             }
             else
@@ -1358,6 +1380,8 @@ loop:
             impl.inflate(zs, zlib::Flush::sync, ec);
             if(impl.check_stop_now(ec))
                 return bytes_written;
+            if (fin)
+                impl.rd_tail_in_add(static_cast<unsigned>(zs.total_in));
             if (fin && zs.total_out == 0) {
                 impl.do_context_takeover_read(impl.role);
                 impl.rd_done = true;
